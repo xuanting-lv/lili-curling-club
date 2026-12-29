@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lili Curling Club — Sweep, Curl, Steal the House</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:#071522;color:#eef7ff}
+header{padding:18px 22px 8px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{margin:0;font-size:clamp(26px,4vw,44px)}p{color:#b9d4e8}
+main{display:grid;grid-template-columns:minmax(0,1fr)300px;gap:16px;padding:12px 18px 22px}@media(max-width:850px){main{grid-template-columns:1fr}}
+canvas{width:100%;height:auto;background:linear-gradient(90deg,#dff3ff,#f7fcff 55%,#dff3ff);border-radius:22px;box-shadow:0 18px 50px #0008;touch-action:none}
+.panel{background:#0d2438;border:1px solid #ffffff22;border-radius:20px;padding:16px}.score{display:grid;grid-template-columns:1fr 1fr;gap:10px}.card{background:#ffffff12;border-radius:14px;padding:12px;text-align:center}.big{font-size:34px;font-weight:800}
+label{display:block;margin:14px 0 5px;color:#cfe8fa}input{width:100%}button{border:0;border-radius:999px;padding:12px 16px;font-weight:800;cursor:pointer;background:#ffd166;color:#17202a;width:100%;margin-top:10px}button.secondary{background:#7dd3fc}button:disabled{opacity:.45;cursor:not-allowed}
+#msg{min-height:48px;background:#ffffff10;padding:11px;border-radius:12px}.small{font-size:13px;color:#a9c6da;line-height:1.5}.dot{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:-1px}.red{background:#ef4444}.blue{background:#2563eb}
+</style></head><body>
+<header><div><h1>🐱 Lili Curling Club</h1><p>Out-curl the rival cat. Steal the house, guard the button, sweep like you mean it.</p></div><div id="endLabel"><b>End 1 / 3</b></div></header>
+<main><canvas id="game" width="1100" height="560" aria-label="Curling game"></canvas>
+<aside class="panel">
+<div class="score"><div class="card"><span class="dot red"></span> You<div class="big" id="youScore">0</div></div><div class="card"><span class="dot blue"></span> Rival<div class="big" id="aiScore">0</div></div></div>
+<p id="turn"><b>Your stone</b> · 4 left this end</p><div id="msg">Drag on the ice to aim, or use the sliders. Release with the button or Space.</div>
+<label>Angle <span id="angleVal">0°</span></label><input id="angle" type="range" min="-18" max="18" value="0" step="0.5">
+<label>Power <span id="powerVal">52%</span></label><input id="power" type="range" min="25" max="100" value="52">
+<label>Curl <span id="curlVal">Right 2</span></label><input id="curl" type="range" min="-5" max="5" value="2" step="0.5">
+<button id="throwBtn">🥌 Release stone</button>
+<button id="sweepBtn" class="secondary" disabled>🧹 Hold to sweep</button>
+<button id="newBtn" class="secondary">↻ New match</button>
+<p class="small"><b>How scoring works:</b> after 8 stones, only the team with the closest stone scores — one point for every stone nearer than the rival's best. Knockouts, guards and freezes all count. Sweeping reduces friction but also straightens the curl.</p>
+</aside></main>
+<script>
+const c=document.getElementById('game'),x=c.getContext('2d'),W=c.width,H=c.height;
+const house={x:880,y:280,r:150},start={x:130,y:280},R=22;
+let stones=[],moving=null,turn='you',left={you:4,ai:4},score={you:0,ai:0},end=1,sweeping=false,aiming=false,over=false,audio=null;
+const $=id=>document.getElementById(id);
+function beep(f=440,d=.08){try{audio??=new AudioContext();const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=f;g.gain.setValueAtTime(.06,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+d)}catch(e){}}
+function msg(t){$('msg').textContent=t}
+function sync(){ $('youScore').textContent=score.you;$('aiScore').textContent=score.ai;$('endLabel').innerHTML=`<b>End ${Math.min(end,3)} / 3</b>`;
+ $('turn').innerHTML=over?'<b>Match over</b>':`<b>${turn==='you'?'Your':'Rival'} stone</b> · ${left[turn]} left this end`;
+ $('angleVal').textContent=$('angle').value+'°';$('powerVal').textContent=$('power').value+'%';const cv=+$('curl').value;$('curlVal').textContent=cv===0?'Straight':(cv>0?'Right ':'Left ')+Math.abs(cv);
+ $('throwBtn').disabled=over||!!moving||turn!=='you';$('sweepBtn').disabled=!moving||moving.team!=='you';}
+function draw(){x.clearRect(0,0,W,H);
+ // ice lanes
+ x.strokeStyle='#9fc9e855';x.lineWidth=2;for(let i=0;i<9;i++){x.beginPath();x.moveTo(0,45+i*59);x.lineTo(W,45+i*59);x.stroke()}
+ x.strokeStyle='#64748b';x.lineWidth=3;x.beginPath();x.moveTo(house.x,35);x.lineTo(house.x,H-35);x.moveTo(55,house.y);x.lineTo(W-35,house.y);x.stroke();
+ x.strokeStyle='#ef4444';x.lineWidth=5;x.beginPath();x.moveTo(690,35);x.lineTo(690,H-35);x.stroke();x.fillStyle='#991b1b';x.font='700 15px system-ui';x.fillText('HOG LINE',650,28);
+ [[150,'#2563eb'],[112,'#fff'],[74,'#ef4444'],[36,'#fff']].forEach(([r,col])=>{x.beginPath();x.arc(house.x,house.y,r,0,7);x.fillStyle=col;x.fill();x.strokeStyle='#94a3b8';x.lineWidth=2;x.stroke()});
+ x.beginPath();x.arc(house.x,house.y,7,0,7);x.fillStyle='#111827';x.fill();
+ // hack
+ x.fillStyle='#334155';x.fillRect(start.x-28,start.y-5,56,10);
+ if(!moving&&turn==='you'&&!over){const a=+$('angle').value*Math.PI/180,p=+$('power').value;x.save();x.strokeStyle='#f59e0b';x.lineWidth=5;x.setLineDash([12,10]);x.beginPath();x.moveTo(start.x,start.y);const len=120+p*8,curl=+$('curl').value*10;x.quadraticCurveTo(start.x+len*.55,start.y+Math.tan(a)*len*.55,start.x+len,start.y+Math.tan(a)*len+curl);x.stroke();x.restore()}
+ stones.forEach(s=>{x.beginPath();x.ellipse(s.x+4,s.y+7,R,R*.72,0,0,7);x.fillStyle='#0003';x.fill();
+  const g=x.createRadialGradient(s.x-8,s.y-10,3,s.x,s.y,R);g.addColorStop(0,'#fff');g.addColorStop(.45,'#cbd5e1');g.addColorStop(1,'#64748b');x.beginPath();x.arc(s.x,s.y,R,0,7);x.fillStyle=g;x.fill();x.strokeStyle='#475569';x.stroke();
+  x.beginPath();x.arc(s.x,s.y,13,0,7);x.fillStyle=s.team==='you'?'#ef4444':'#2563eb';x.fill();
+  x.strokeStyle='#fff';x.lineWidth=5;x.lineCap='round';x.beginPath();x.moveTo(s.x-8,s.y);x.quadraticCurveTo(s.x,s.y-12,s.x+9,s.y);x.stroke();
+  x.fillStyle='#fff';x.font='12px system-ui';x.textAlign='center';x.fillText(s.team==='you'?'🐱':'😼',s.x,s.y+17);x.textAlign='left';});
+ if(moving&&sweeping){x.font='34px system-ui';x.fillText('🧹✨',moving.x+18,moving.y-28)}
+ requestAnimationFrame(loop)}
+let last=performance.now();
+function loop(now){const dt=Math.min(.033,(now-last)/1000);last=now;step(dt);draw()}
+function step(dt){let any=false;
+ stones.forEach(s=>{const sp=Math.hypot(s.vx,s.vy);if(sp>0){any=true;
+   if(s===moving){const curlAcc=s.curl*(sweeping?1:2.2);s.vy+=curlAcc*dt;}
+   const fr=(s===moving&&sweeping?42:78)*dt,ns=Math.max(0,sp-fr);if(ns<4){s.vx=s.vy=0}else{s.vx*=ns/sp;s.vy*=ns/sp}
+   s.x+=s.vx*dt;s.y+=s.vy*dt;
+   if(s.y<R+8||s.y>H-R-8||s.x>W-R-5){s.out=true;s.vx=s.vy=0}
+ }});
+ // collisions
+ for(let i=0;i<stones.length;i++)for(let j=i+1;j<stones.length;j++){const a=stones[i],b=stones[j];if(a.out||b.out)continue;let dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+  if(d>0&&d<R*2){dx/=d;dy/=d;const overlap=(R*2-d)/2;a.x-=dx*overlap;a.y-=dy*overlap;b.x+=dx*overlap;b.y+=dy*overlap;
+   const rvx=b.vx-a.vx,rvy=b.vy-a.vy,vel=rvx*dx+rvy*dy;if(vel<0){const imp=-vel*.92;a.vx-=imp*dx;a.vy-=imp*dy;b.vx+=imp*dx;b.vy+=imp*dy;beep(180+Math.random()*80,.05);msg('Clack! Stones collide — the house just changed.')}}}
+ stones=stones.filter(s=>!s.out);
+ if(moving&&!stones.some(s=>Math.hypot(s.vx,s.vy)>0)){const was=moving;moving=null;sweeping=false;
+   if(was.x<690){stones=stones.filter(s=>s!==was);msg('Hogged! The stone stopped before the hog line and is removed.')}
+   nextTurn()}
+ sync()}
+function launch(team,angleDeg,power,curl){const a=angleDeg*Math.PI/180,speed=210+power*2.6;
+ const s={x:start.x,y:start.y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,team,curl};stones.push(s);moving=s;left[team]--;beep(team==='you'?520:330,.09);sync()}
+function throwYou(){if(moving||turn!=='you'||over)return;msg('Stone away! Hold sweep to carry it farther and straighten the curl.');launch('you',+$('angle').value,+$('power').value,+$('curl').value)}
+function aiThrow(){if(over)return;turn='ai';sync();msg('Rival cat is reading the ice…');
+ setTimeout(()=>{if(over||moving)return;
+  // aim at button or best red stone, with human-like error
+  const reds=stones.filter(s=>s.team==='you').sort((a,b)=>dist(a)-dist(b));
+  let tx=house.x,ty=house.y,power=68;
+  if(reds[0]&&dist(reds[0])<150&&Math.random()<.72){tx=reds[0].x;ty=reds[0].y;power=82}
+  const ang=Math.atan2(ty-start.y,tx-start.x)*180/Math.PI+(Math.random()*4-2);
+  const distPx=Math.hypot(tx-start.x,ty-start.y);power=Math.max(30,Math.min(96,(Math.sqrt(2*78*distPx)-210)/2.6+4+(Math.random()*8-4)));
+  launch('ai',ang,power,Math.random()*6-3);msg('Rival releases… watch the curl!')},750)}
+function dist(s){return Math.hypot(s.x-house.x,s.y-house.y)}
+function nextTurn(){if(left.you===0&&left.ai===0){scoreEnd();return}
+ turn=turn==='you'?'ai':'you';sync();
+ if(turn==='ai')aiThrow();else msg('Your turn. Closest stone wins the end — guard it or take it out.')}
+function scoreEnd(){const live=stones.filter(s=>dist(s)<=house.r+R).sort((a,b)=>dist(a)-dist(b));
+ let pts=0,winner=null;if(live.length){winner=live[0].team;for(const s of live){if(s.team===winner)pts++;else break}score[winner]+=pts}
+ const label=winner?(winner==='you'?'You':'Rival')+` score ${pts}`:'Blank end — no score';
+ if(end>=3){over=true;const result=score.you>score.ai?'🏆 You win the Lili Cup!':score.you<score.ai?'😼 Rival cat wins. Rematch?':'🤝 A perfect draw.';
+  msg(`${label}. Final: You ${score.you} — ${score.ai} Rival. ${result}`);beep(880,.25);sync();return}
+ msg(`${label}. End ${end} complete — ice reset for end ${end+1}.`);end++;stones=[];left={you:4,ai:4};turn=end%2?'you':'ai';sync();
+ if(turn==='ai')aiThrow()}
+function reset(){stones=[];moving=null;turn='you';left={you:4,ai:4};score={you:0,ai:0};end=1;over=false;msg('New match. Drag on the ice to aim, then release.');sync()}
+['angle','power','curl'].forEach(id=>$(id).addEventListener('input',sync));
+$('throwBtn').onclick=throwYou;$('newBtn').onclick=reset;
+const sweep=$('sweepBtn');['pointerdown'].forEach(e=>sweep.addEventListener(e,()=>sweeping=true));['pointerup','pointerleave','pointercancel'].forEach(e=>sweep.addEventListener(e,()=>sweeping=false));
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(moving)sweeping=true;else throwYou()}});
+addEventListener('keyup',e=>{if(e.code==='Space')sweeping=false});
+function pointerAim(e){const r=c.getBoundingClientRect(),px=(e.clientX-r.left)*W/r.width,py=(e.clientY-r.top)*H/r.height;
+ const ang=Math.max(-18,Math.min(18,Math.atan2(py-start.y,Math.max(80,px-start.x))*180/Math.PI));
+ $('angle').value=ang;$('power').value=Math.max(25,Math.min(100,Math.hypot(px-start.x,py-start.y)/9));sync()}
+c.addEventListener('pointerdown',e=>{aiming=true;c.setPointerCapture(e.pointerId);pointerAim(e)});
+c.addEventListener('pointermove',e=>{if(aiming)pointerAim(e)});
+c.addEventListener('pointerup',()=>aiming=false);
+sync();requestAnimationFrame(loop);
+</script></body></html>
